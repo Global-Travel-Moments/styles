@@ -994,6 +994,10 @@ window.CLIENTJS.accountGate = (function () {
         & rate" heading (theirs is hidden while ours shows, see styles()).
      B. A badge on a partner tab whose "From" price is the same as Standard's
         or lower: "Same price, plus benefits" / "Lower price, plus benefits".
+        Every OTHER partner tab gets a quieter Pearl tag, "Partner benefits
+        included" (Paul, 2026-12-09: SELECT and the rest should show their
+        perks even when they cost more). Standard never gets a tag. The orange
+        stays reserved for the price message, so it reads as the stronger one.
 
    REVELEX RULES. Their tab links are never written to. The badge is drawn by
    OUR stylesheet (a ::before aimed at the tab's data-tabs-label), the same way
@@ -1078,8 +1082,14 @@ window.CLIENTJS.rateGuide = (function () {
     badges.forEach(function (b) {
       var me = sel + '[data-tabs-label=' + cssString(b.label) + ']';
       css.push(me + '{position:relative !important;}');
-      css.push(me + '::before{content:' + cssString(b.text) + ';position:absolute;top:-11px;left:20px;' +
-        'padding:4px 10px;border-radius:2em;background:#FF640F;color:#FFF9EE;font-family:Manrope,sans-serif;' +
+      /* price = orange fill; benefits = Pearl with a Midnight outline, which
+         reads on both the Pearl tab and the Midnight active tab. Same size and
+         place either way (the outline is inset by 1px of padding). */
+      var look = b.kind === 'price'
+        ? 'padding:4px 10px;background:#FF640F;color:#FFF9EE;border:0;'
+        : 'padding:3px 9px;background:#FFF9EE;color:#0B152D;border:1px solid #0B152D;';
+      css.push(me + '::before{content:' + cssString(b.text) + ';position:absolute;top:-11px;left:20px;' + look +
+        'border-radius:2em;font-family:Manrope,sans-serif;' +
         'font-size:11px;font-weight:700;letter-spacing:0.04em;line-height:14px;white-space:nowrap;pointer-events:none;}');
     });
     /* Phone: the tab row has no top padding there, so the first badge was
@@ -1095,16 +1105,18 @@ window.CLIENTJS.rateGuide = (function () {
     var std = null, i;
     for (i = 0; i < tabs.length; i++) if (isStandard(tabs[i])) std = tabs[i];
     var sp = std && price(std);
-    if (!sp) return [];
     var out = [];
     for (i = 0; i < tabs.length; i++) {
       var a = tabs[i];
-      if (a === std || !label(a)) continue;
-      var p = price(a);
-      if (!p || p.cur !== sp.cur) continue;
-      var diff = p.amount - sp.amount;
-      if (Math.abs(diff) < 0.005) out.push({ label: label(a), text: 'Same price, plus benefits' });
-      else if (diff < 0) out.push({ label: label(a), text: 'Lower price, plus benefits' });
+      if (isStandard(a) || !label(a)) continue;
+      var p = price(a), text = null;
+      if (sp && p && p.cur === sp.cur) {
+        var diff = p.amount - sp.amount;
+        if (Math.abs(diff) < 0.005) text = 'Same price, plus benefits';
+        else if (diff < 0) text = 'Lower price, plus benefits';
+      }
+      out.push(text ? { label: label(a), text: text, kind: 'price' }
+                    : { label: label(a), text: 'Partner benefits included', kind: 'benefits' });
     }
     return out;
   }
