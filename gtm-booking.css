@@ -3519,17 +3519,32 @@ body {
 /* Revelex ships the ACTIVE tab at 16px text / 40px radius and the INACTIVE one
    at 14px / 35px, so the pair never matches whichever is selected. Normalise
    both first, then size up and take some curve out. */
+/* LONG PROGRAMME NAMES (9 Dec 2026, Paul's screenshots during the demo).
+   Revelex ships the title as white-space:nowrap and the tab as
+   `flex: 0 1 180px`, and this section added min-width 260px. So every box was
+   260px wide whatever its name, and "WORLDWIDE Hotels & Resorts" or
+   "Preferred Hotels & Resorts Preferred..." ran past the edge (the active one
+   was clipped, the next one's text sat on top of it).
+   Now: the name wraps, and the boxes share the row. Each starts at 200px and
+   grows to at most 300px, so three tabs sit left-aligned as before and five
+   fit on one row on a desktop. The tab is already a flex column with
+   space-between, so "From" and the price stay on the bottom edge and line up
+   across a row even when one name takes two lines. */
 .hotel-room-results-container .hotel-rooms-rate-tabs .tabs-container > a {
     padding: 20px 24px !important;
     border-radius: 28px !important;
     font-size: 16px !important;
     gap: 12px !important;
-    min-width: 260px !important;
+    flex: 1 1 200px !important;
+    min-width: 0 !important;
+    max-width: 300px !important;
 }
 
 .hotel-room-results-container .hotel-rooms-rate-tabs .tabs-container > a .hotel-rooms-rate-tabs-title {
     font-size: 17px !important;
     line-height: 1.25 !important;
+    white-space: normal !important;
+    overflow-wrap: break-word !important;
 }
 
 .hotel-room-results-container .hotel-rooms-rate-tabs .tabs-container > a .hotel-rooms-rate-tabs-price {
@@ -3553,6 +3568,7 @@ body {
     .hotel-room-results-container .hotel-rooms-rate-tabs .tabs-container > a {
         width: 100% !important;
         min-width: 0 !important;
+        max-width: none !important;
         flex: 0 0 auto !important;
     }
 }

@@ -130,7 +130,13 @@ window.CLIENTJS.dateChanger = (function () {
     var enc = encodeURIComponent;
     var q = [];
     q.push('hatoken=' + enc(HATOKEN));
-    q.push(enc('search[hotel_list][gds_id][' + id + ']') + '=' + GDS_SOURCE_TYPE);
+    /* gds_HOTEL_id, not gds_id (2026-12-09). Revelex's own Select form sends
+       gds_hotel_id[GDS id]=3 next to gds_id[Revelex id]=3. Our old
+       gds_id[GDS id]=3 had stopped resolving: it 302s to an empty search.html
+       (cold) or a one-hotel results page (in session). Checked by curl on
+       Corinthia Lisbon, Four Seasons Lisbon and Capella Kyoto: gds_hotel_id
+       lands on room_selection with the right hotel, rates and dates. */
+    q.push(enc('search[hotel_list][gds_hotel_id][' + id + ']') + '=' + GDS_SOURCE_TYPE);
     q.push(enc('search[check_in_date]') + '=' + enc(toRevelex(checkInIso)));
     q.push(enc('search[check_out_date]') + '=' + enc(toRevelex(checkOutIso)));
 
@@ -622,11 +628,46 @@ window.CLIENTJS.accountGate = (function () {
     return form.getAttribute('action').split('?')[0] + '?' + q.join('&');
   }
 
-  function saveReturn(action) {
-    var url = null;
-    try { url = searchURL(); } catch (e) { /* fall back to the page alone */ }
+  /* The hotel they clicked, as its own room-page deeplink. Paul, 2026-12-09:
+     someone who clicks a hotel on the results page and then creates an account
+     or signs in must land IN that hotel, not back on the list. The hotel comes
+     from the form beside the gate they clicked; the dates and guests from
+     their Modify Search form (read only). Same deeplink the room-page return
+     already uses (dateChanger.buildURL), which Paul tested on 2026-09-23.
+     Anything missing: null, and the caller falls back to re-running the search. */
+  function hotelURL(form) {
+    var dc = window.CLIENTJS.dateChanger;
+    var id = form && formHotelId(form);
+    var search = document.querySelector('form[action*="search_hotels.html"]');
+    if (!dc || !id || !search) return null;
+    var ci = '', co = '', rooms = {}, any = false;
+    var els = search.elements;
+    for (var i = 0; i < els.length; i++) {
+      var name = els[i].name || '', value = els[i].value;
+      if (name === 'search[check_in_date]') ci = isoDate(value);
+      if (name === 'search[check_out_date]') co = isoDate(value);
+      var m = name.match(/^search\[rooms\]\[(\d+)\]\[(number_adults|number_children)\]$/);
+      var a = name.match(/^search\[rooms\]\[(\d+)\]\[children_ages\]\[(\d+)\]$/);
+      if (m) { rooms[m[1]] = rooms[m[1]] || {}; rooms[m[1]][m[2]] = value; any = true; }
+      if (a && value !== '') {
+        rooms[a[1]] = rooms[a[1]] || {};
+        rooms[a[1]].children_ages = rooms[a[1]].children_ages || {};
+        rooms[a[1]].children_ages[a[2]] = value;
+      }
+    }
+    if (!ci || !co) return null;
+    return dc.buildURL(id, any ? { rooms: rooms } : null, ci, co);
+  }
+
+  function saveReturn(action, form) {
+    var url = null, to = 'search';
     try {
-      window.sessionStorage.setItem(KEY, JSON.stringify({ path: window.location.pathname, url: url, action: action, t: Date.now() }));
+      if (pageName() === 'results') { url = hotelURL(form); if (url) to = 'hotel'; }
+      else { url = searchURL(); if (url) to = 'hotel'; }   /* room page: already the hotel */
+      if (!url) url = searchURL();
+    } catch (e) { /* fall back to the page alone */ }
+    try {
+      window.sessionStorage.setItem(KEY, JSON.stringify({ path: window.location.pathname, url: url, to: to, action: action, t: Date.now() }));
     } catch (e) { /* storage blocked: they still get to register, just no return */ }
   }
 
@@ -703,7 +744,7 @@ window.CLIENTJS.accountGate = (function () {
     if (label) label.textContent = 'Opening\u2026';
   }
 
-  function gate() {
+  function gate(form) {
     var root = document.createElement('div');
     root.className = ROOT;
     root.setAttribute('data-gtm-gate', '1');
@@ -724,8 +765,8 @@ window.CLIENTJS.accountGate = (function () {
 
     /* Never preventDefault: these are ordinary links, we only remember where
        the visitor was before they leave. */
-    signin.addEventListener('click', function () { saveReturn('sign_in'); track('sign_in'); });
-    create.addEventListener('click', function () { saveReturn('create_account'); track('create_account'); busy(create); });
+    signin.addEventListener('click', function () { saveReturn('sign_in', form); track('sign_in'); });
+    create.addEventListener('click', function () { saveReturn('create_account', form); track('create_account'); busy(create); });
 
     root.appendChild(note);
     root.appendChild(create);
@@ -745,7 +786,7 @@ window.CLIENTJS.accountGate = (function () {
       if (isOpenHotel(form)) { done.add(form); continue; }
       var next = form.nextElementSibling;
       if (!(next && next.getAttribute('data-gtm-gate'))) {
-        form.parentNode.insertBefore(gate(), form.nextSibling);
+        form.parentNode.insertBefore(gate(form), form.nextSibling);
       }
       done.add(form);
     }
@@ -805,7 +846,11 @@ window.CLIENTJS.accountGate = (function () {
     var spin = node('span', OVERLAY + '-spin');
     spin.setAttribute('aria-hidden', 'true');
     card.appendChild(spin);
-    card.appendChild(node('p', OVERLAY + '-title', 'Taking you back to your search\u2026'));
+    /* "hotel" since 2026-12-09: both gated pages now return to the hotel.
+       header.html's pre-cover reads the same `to` and says the same. */
+    var saved = readReturn();
+    var where = (saved && saved.to === 'hotel') ? 'hotel' : 'search';
+    card.appendChild(node('p', OVERLAY + '-title', 'Taking you back to your ' + where + '\u2026'));
     el.appendChild(card);
     document.body.appendChild(el);
   }
@@ -933,4 +978,177 @@ window.CLIENTJS.accountGate = (function () {
   }
 
   return { start: start, authState: authState };
+}());
+
+/* ----------------------------------------------------------------------------
+   Rate guide (room page)
+   ----------------------------------------------------------------------------
+   THE PROBLEM (Paul and Duncan, demo call 2026-12-09). The room page shows
+   several rate tabs (Four Seasons Preferred, SELECT, WORLDWIDE, Standard...)
+   with nothing to say what they are, so a visitor cannot tell that a partner
+   rate adds benefits, or that it often costs the same as Standard or less.
+   The benefits are there, but behind a closed "Partner Benefits" button.
+
+   THE FIX, two parts (Paul chose A and B; a first-visit pointer is parked):
+     A. Our own short explainer above the tabs, carrying the "Choose your room
+        & rate" heading (theirs is hidden while ours shows, see styles()).
+     B. A badge on a partner tab whose "From" price is the same as Standard's
+        or lower: "Same price, plus benefits" / "Lower price, plus benefits".
+
+   REVELEX RULES. Their tab links are never written to. The badge is drawn by
+   OUR stylesheet (a ::before aimed at the tab's data-tabs-label), the same way
+   gtm-booking.css styles their markup. The explainer is our own element,
+   inserted beside their tabs, never inside them.
+   ::before, not ::after: Revelex draws a 6px bar with ::after on the active
+   tab (absolute, bottom 0), and the badge inherited its size there.
+
+   Shows only with two or more tabs, at least one of them a partner rate.
+   No badge when there is no Standard tab, the currencies differ, or a price
+   cannot be read. Prices are their "From" figures, read only.
+   --------------------------------------------------------------------------*/
+
+window.CLIENTJS.rateGuide = (function () {
+  'use strict';
+
+  var ROOT = 'gtm-rates';
+  var PAGE = /\/hotel\/0\/room_selection\.html$/;
+  var TABS = '.hotel-rooms-rate-tabs .tabs-container > a';
+  var MAX_WAIT_MS = 30000;
+  var POLL_MS = 500;
+
+  var INTRO = 'Each tab is a different rate for this hotel. Our partner rates can add ' +
+    'extras such as breakfast, a room upgrade or hotel credit, and they often cost ' +
+    'the same as Standard or less. Open Partner Benefits, under the tabs, to see what ' +
+    'each one includes.';
+
+  function label(a) { return a.getAttribute('data-tabs-label') || ''; }
+
+  function title(a) {
+    var t = a.querySelector('.hotel-rooms-rate-tabs-title');
+    return t ? t.textContent.replace(/\s+/g, ' ').trim() : '';
+  }
+
+  function isStandard(a) {
+    return label(a) === 'standard' || /^standard$/i.test(title(a));
+  }
+
+  /* "$2,668.12" -> { cur: "$", amount: 2668.12 }. "EUR 763.20" works too. */
+  function price(a) {
+    var el = a.querySelector('.hotel-rooms-rate-tabs-price');
+    var text = el ? el.textContent.replace(/\s+/g, ' ').trim() : '';
+    var m = text.match(/^(.*?)([\d.,]+)\s*(\D*)$/);
+    if (!m) return null;
+    var amount = parseFloat(m[2].replace(/,/g, ''));
+    if (isNaN(amount)) return null;
+    return { cur: (m[1] + '|' + m[3]).trim(), amount: amount };
+  }
+
+  /* A CSS string for an attribute value: only quotes and backslashes matter. */
+  function cssString(v) { return '"' + String(v).replace(/["\\]/g, '\\$&') + '"'; }
+
+  function baseStyles() {
+    if (document.getElementById(ROOT + '-styles')) return;
+    var css = [
+      '.' + ROOT + '{margin:0 0 4px;font-family:Manrope,sans-serif;color:#0B152D;}',
+      /* Our heading matches theirs (Instrument Serif 24px/500, measured
+         2026-12-09) and only shows where :has() can hide theirs, so a browser
+         without :has() keeps their heading and never shows two. */
+      '.' + ROOT + '-heading{display:none;margin:0;font-family:"Instrument Serif",serif;font-size:24px;font-weight:500;line-height:normal;color:#0B152D;}',
+      '@supports selector(:has(a)){' +
+        '.' + ROOT + '-heading{display:block;}' +
+        '.results-hotel-rooms:has(> .' + ROOT + ') .hotel-rooms-rate-tabs .tabs-container-wrapper::before{display:none !important;}' +
+      '}',
+      '.' + ROOT + '-intro{margin:8px 0 0;max-width:720px;font-size:15px;line-height:1.55;color:#0B152D;}',
+      /* Phone: Revelex insets its content 16px; ours ran to the screen edge. */
+      '@media (max-width:767px){.' + ROOT + '{padding:0 16px;}.' + ROOT + '-intro{font-size:14px;}}'
+    ].join('\n');
+    var tag = document.createElement('style');
+    tag.id = ROOT + '-styles';
+    tag.textContent = css;
+    document.head.appendChild(tag);
+  }
+
+  /* B: one rule per badged tab, aimed at its data-tabs-label. */
+  function badgeStyles(badges) {
+    if (!badges.length || document.getElementById(ROOT + '-badges')) return;
+    var sel = '.hotel-room-results-container .hotel-rooms-rate-tabs .tabs-container > a';
+    var css = [];
+    badges.forEach(function (b) {
+      var me = sel + '[data-tabs-label=' + cssString(b.label) + ']';
+      css.push(me + '{position:relative !important;}');
+      css.push(me + '::before{content:' + cssString(b.text) + ';position:absolute;top:-11px;left:20px;' +
+        'padding:4px 10px;border-radius:2em;background:#FF640F;color:#FFF9EE;font-family:Manrope,sans-serif;' +
+        'font-size:11px;font-weight:700;letter-spacing:0.04em;line-height:14px;white-space:nowrap;pointer-events:none;}');
+    });
+    /* Phone: the tab row has no top padding there, so the first badge was
+       cut off at its top edge. Give it the 16px the desktop row has. */
+    css.push('@media (max-width:767px){' + sel.replace(' > a', '') + '{padding-top:16px !important;}}');
+    var tag = document.createElement('style');
+    tag.id = ROOT + '-badges';
+    tag.textContent = css.join('\n');
+    document.head.appendChild(tag);
+  }
+
+  function badgesFor(tabs) {
+    var std = null, i;
+    for (i = 0; i < tabs.length; i++) if (isStandard(tabs[i])) std = tabs[i];
+    var sp = std && price(std);
+    if (!sp) return [];
+    var out = [];
+    for (i = 0; i < tabs.length; i++) {
+      var a = tabs[i];
+      if (a === std || !label(a)) continue;
+      var p = price(a);
+      if (!p || p.cur !== sp.cur) continue;
+      var diff = p.amount - sp.amount;
+      if (Math.abs(diff) < 0.005) out.push({ label: label(a), text: 'Same price, plus benefits' });
+      else if (diff < 0) out.push({ label: label(a), text: 'Lower price, plus benefits' });
+    }
+    return out;
+  }
+
+  function build() {
+    var tabsEl = document.querySelector('.hotel-rooms-rate-tabs');
+    var tabs = document.querySelectorAll(TABS);
+    if (!tabsEl || !tabsEl.parentNode || tabs.length < 2) return false;
+    var partners = 0;
+    for (var i = 0; i < tabs.length; i++) if (!isStandard(tabs[i])) partners++;
+    if (!partners) return true;                       /* nothing to explain */
+    if (document.querySelector('.' + ROOT)) return true;
+
+    baseStyles();
+    var root = document.createElement('div');
+    root.className = ROOT;
+    var h = document.createElement('h2');
+    h.className = ROOT + '-heading';
+    h.textContent = 'Choose your room & rate:';
+    var p = document.createElement('p');
+    p.className = ROOT + '-intro';
+    p.textContent = INTRO;
+    root.appendChild(h);
+    root.appendChild(p);
+    tabsEl.parentNode.insertBefore(root, tabsEl);
+    badgeStyles(badgesFor(tabs));
+    return true;
+  }
+
+  function start() {
+    if (!PAGE.test(window.location.pathname)) return;
+    var waited = 0;
+    (function poll() {
+      var done = false;
+      try { done = build(); } catch (e) { done = true; /* never block the page */ }
+      if (done) return;
+      waited += POLL_MS;
+      if (waited < MAX_WAIT_MS) setTimeout(poll, POLL_MS);
+    }());
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', function () { try { start(); } catch (e) { /* never block */ } });
+  } else {
+    try { start(); } catch (e) { /* never block */ }
+  }
+
+  return { start: start };
 }());
