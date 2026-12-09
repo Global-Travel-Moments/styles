@@ -1058,7 +1058,9 @@ window.CLIENTJS.rateGuide = (function () {
         '.' + ROOT + '-heading{display:block;}' +
         '.results-hotel-rooms:has(> .' + ROOT + ') .hotel-rooms-rate-tabs .tabs-container-wrapper::before{display:none !important;}' +
       '}',
-      '.' + ROOT + '-intro{margin:8px 0 0;max-width:720px;font-size:15px;line-height:1.55;color:#0B152D;}',
+      /* Full width of the rates row (Paul, 2026-12-09: the 720px cap left it
+         wrapping into three lines beside empty space). */
+      '.' + ROOT + '-intro{margin:8px 0 0;max-width:none;font-size:15px;line-height:1.55;color:#0B152D;}',
       /* Phone: Revelex insets its content 16px; ours ran to the screen edge. */
       '@media (max-width:767px){.' + ROOT + '{padding:0 16px;}.' + ROOT + '-intro{font-size:14px;}}'
     ].join('\n');
