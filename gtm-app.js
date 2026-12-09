@@ -1020,10 +1020,8 @@ window.CLIENTJS.rateGuide = (function () {
   var MAX_WAIT_MS = 30000;
   var POLL_MS = 500;
 
-  var INTRO = 'Each tab is a different rate for this hotel. Our partner rates can add ' +
-    'extras such as breakfast, a room upgrade or hotel credit, and they often cost ' +
-    'the same as Standard or less. Open Partner Benefits, under the tabs, to see what ' +
-    'each one includes.';
+  var INTRO = 'Each tab offers one of our preferred partner programs. Open Partner Benefits ' +
+    'to see what amenities are included in the program.';
 
   function label(a) { return a.getAttribute('data-tabs-label') || ''; }
 
