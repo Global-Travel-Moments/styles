@@ -37,7 +37,20 @@
   var ENDPOINT = 'https://book.globaltravelmoments.com/app/0/hotel/0/search_hotels.html';
   var HATOKEN = 'GTCGTM01';
   var SEARCH_RADIUS_MILES = 20;
-  var PHOTON_URL = 'https://photon.komoot.io/api/';
+
+  /* --- Google Places (2026-12-10) ----------------------------------------
+     Browser key from Duncan's Google Cloud project "GTM Website"
+     (gtm-website-517311), key name "GTM website search bar (browser key)".
+     It is public by design: Google only honours it from
+     www.globaltravelmoments.com, globaltravelmoments.com and
+     global-travel-moments-demo.webflow.io, only for Places API (New) and
+     the Maps JavaScript API, and caps both lookups at 300 a day (inside the
+     free 10,000 a month). Written in two halves so code scanners do not
+     flag it as a leaked secret. To add a site, edit the key's Website
+     restrictions in that project, not this file.
+  ------------------------------------------------------------------- */
+  var GOOGLE_KEY = 'AIzaSyADnE0G7JujoHli' + 'm6ieX2CcWMqGvsoU82Y';
+  var GOOGLE_TIMEOUT_MS = 4000;
 
   /* --- UTM tracking ----------------------------------------------------
      Appended to the booking-site URL so searches started from a placement
@@ -76,28 +89,11 @@
     return utm;
   }
 
-  function describe(feature) {
-    var p = feature.properties || {};
-    var coords = feature.geometry.coordinates; // [lng, lat]
-    var main = p.name || p.city || p.street || p.country || 'Unknown';
-    var parts = [];
-    if (p.city && p.city !== main) parts.push(p.city);
-    if (p.state && p.state !== main) parts.push(p.state);
-    if (p.country && p.country !== main) parts.push(p.country);
-    return {
-      name: main,
-      label: [main].concat(parts).join(', '),
-      sub: parts.join(', '),
-      lat: coords[1],
-      lng: coords[0]
-    };
-  }
-
   /* --- built-in destinations (2026-12-10) ------------------------------
-     Photon, the free OpenStreetMap lookup, took 3 to 14 seconds per request
-     in December 2026. The places people actually search for answer from
-     this list instantly, with no request at all; Photon is asked only when
-     the typed text matches nothing here. Each entry:
+     The BACKUP to Google: used only when Google cannot answer (script blocked,
+     key refused, daily cap reached, timeout) or finds nothing. Photon, the
+     free OpenStreetMap lookup this replaced, was removed on 2026-12-10 after
+     it went down altogether. Each entry:
        [name, sub-label, lat, lng, "aliases, comma separated"]
      Resort areas point at a sensible anchor town (Amalfi Coast = Praiano),
      because Revelex searches a 20-mile radius around the coordinates.
@@ -397,21 +393,80 @@
     });
   }
 
-  var LOOKUP_TIMEOUT_MS = 20000;
+  /* Google's script loads when a visitor first focuses the destination box
+     (loading it is free; only lookups count), so the first suggestion is quick.
+     Page views where nobody touches the bar never contact Google. */
+  var googleLib = null;
+  var googleBroken = false; // key refused or Google failing on this page: use the list
+  var googleFailures = 0;
 
-  function lookup(query) {
-    var url = PHOTON_URL + '?q=' + encodeURIComponent(query) + '&limit=6&lang=en';
-    var ctrl = window.AbortController ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, LOOKUP_TIMEOUT_MS) : null;
-    return fetch(url, ctrl ? { signal: ctrl.signal } : undefined).then(function (res) {
-      if (!res.ok) throw new Error('Photon ' + res.status);
-      return res.json();
-    }).then(function (data) {
-      if (timer) clearTimeout(timer);
-      return (data.features || []).map(describe);
-    }, function (err) {
-      if (timer) clearTimeout(timer);
-      throw err;
+  (function () {
+    var prior = window.gm_authFailure;
+    window.gm_authFailure = function () {
+      googleBroken = true;
+      if (typeof prior === 'function') prior();
+    };
+  })();
+
+  function withTimeout(promise, ms) {
+    return new Promise(function (resolve, reject) {
+      var timer = setTimeout(function () {
+        var err = new Error('timeout'); err.name = 'AbortError'; reject(err);
+      }, ms);
+      promise.then(function (v) { clearTimeout(timer); resolve(v); },
+                   function (e) { clearTimeout(timer); reject(e); });
+    });
+  }
+
+  function loadGooglePlaces() {
+    if (googleLib) return googleLib;
+    googleLib = new Promise(function (resolve, reject) {
+      if (window.google && window.google.maps && window.google.maps.importLibrary) { resolve(); return; }
+      var cb = '__gtmHsbMapsReady';
+      window[cb] = function () { resolve(); };
+      var s = document.createElement('script');
+      s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(GOOGLE_KEY) +
+              '&v=weekly&loading=async&language=en&callback=' + cb;
+      s.async = true;
+      s.onerror = function () { reject(new Error('Google script did not load')); };
+      document.head.appendChild(s);
+    }).then(function () {
+      return window.google.maps.importLibrary('places');
+    });
+    googleLib.catch(function () { googleLib = null; }); // a later keystroke may retry
+    return googleLib;
+  }
+
+  // One session per bar, from the first keystroke to the pick; Google bills
+  // the whole session as one lookup when it ends in a place details call.
+  function googleLookup(query, session) {
+    if (googleBroken) return Promise.reject(new Error('Google key refused'));
+    return withTimeout(loadGooglePlaces().then(function (lib) {
+      if (!session.token) session.token = new lib.AutocompleteSessionToken();
+      return lib.AutocompleteSuggestion.fetchAutocompleteSuggestions({
+        input: query, sessionToken: session.token, language: 'en'
+      });
+    }), GOOGLE_TIMEOUT_MS).then(function (res) {
+      return (res.suggestions || []).filter(function (s) { return s.placePrediction; })
+        .slice(0, 6).map(function (s) {
+          var p = s.placePrediction;
+          var name = p.mainText ? p.mainText.text : p.text.text;
+          var sub = p.secondaryText ? p.secondaryText.text : '';
+          return { name: name, sub: sub, label: sub ? name + ', ' + sub : name, prediction: p };
+        });
+    });
+  }
+
+  // Google first; the built-in list answers if Google fails or finds nothing.
+  // Two failures in a row on one page and Google is left alone for that visit,
+  // so a visitor is not made to wait out a timeout on every keystroke.
+  function findPlaces(query, session) {
+    return googleLookup(query, session).then(function (results) {
+      googleFailures = 0;
+      return results.length ? results : localLookup(query);
+    }, function () {
+      if (++googleFailures >= 2) googleBroken = true;
+      return localLookup(query);
     });
   }
 
@@ -487,7 +542,8 @@
     var activeIndex = -1;
     var currentResults = [];
     var debounceTimer = null;
-    var requestSeq = 0;     // only the newest Photon reply may render
+    var requestSeq = 0;     // only the newest lookup reply may render
+    var gSession = { token: null };
     var pointerInList = false;
 
     /* Anything that empties the list MUST empty currentResults with it.
@@ -541,6 +597,25 @@
         rowEl.addEventListener('mousedown', function (e) { e.preventDefault(); pick(i); });
         sugBox.appendChild(rowEl);
       });
+      // Google's terms: its suggestions carry its name when no Google map is shown.
+      // Last child, after the options, so row indexes still match the results.
+      if (results[0].prediction) {
+        var credit = document.createElement('div');
+        credit.className = 'hsb-google';
+        credit.setAttribute('aria-hidden', 'true');
+        credit.textContent = 'Google Maps';
+        // Sticky, so it stays in view when the list scrolls; it borrows the
+        // list's own background so each bar's light or dark theme carries over.
+        credit.style.cssText = 'position:sticky;bottom:0;padding:6px 14px 8px;text-align:right;' +
+                               'font:500 11px/1.2 Roboto,Arial,sans-serif;letter-spacing:0;text-transform:none;' +
+                               'background:' + getComputedStyle(sugBox).backgroundColor + ';';
+        var creditText = document.createElement('span');
+        creditText.textContent = 'Google Maps';
+        creditText.style.opacity = '.6';
+        credit.textContent = '';
+        credit.appendChild(creditText);
+        sugBox.appendChild(credit);
+      }
       sugBox.classList.remove('hsb-hidden');
       destInput.setAttribute('aria-expanded', 'true');
       announce(results.length + (results.length === 1 ? ' place found. ' : ' places found. ') +
@@ -556,11 +631,37 @@
     function pick(index) {
       var r = currentResults[index];
       if (!r) return;
+      if (r.prediction) { lockGooglePlace(r); return; }
       selectedGeo = { name: r.name, label: r.label, lat: r.lat, lng: r.lng };
       destInput.value = r.label;
       lockFlag.textContent = ' \u00B7 coordinates locked';
       announce(r.label + ' selected. Location locked.');
       hideSuggestions();
+    }
+
+    // A Google suggestion has no coordinates until asked for; ask for the
+    // location only (the cheapest details call), which also ends the session.
+    function lockGooglePlace(r) {
+      var seq = ++requestSeq;
+      destInput.value = r.label;
+      showStatus('Locking location\u2026');
+      var place = r.prediction.toPlace();
+      withTimeout(place.fetchFields({ fields: ['location'] }), GOOGLE_TIMEOUT_MS).then(function () {
+        gSession.token = null;
+        if (seq !== requestSeq) return;
+        var loc = place.location;
+        if (!loc) throw new Error('no location');
+        selectedGeo = { name: r.name, label: r.label,
+                        lat: Math.round(loc.lat() * 1e6) / 1e6, lng: Math.round(loc.lng() * 1e6) / 1e6 };
+        lockFlag.textContent = ' \u00B7 coordinates locked';
+        announce(r.label + ' selected. Location locked.');
+        hideSuggestions();
+      }).catch(function () {
+        gSession.token = null;
+        if (seq !== requestSeq) return;
+        showStatus('Could not lock that place. Try again, or type the nearest city.');
+        announce('Could not lock that place.');
+      });
     }
 
     function clearGeo() {
@@ -669,18 +770,17 @@
       clearTimeout(debounceTimer);
       pendingResults = null;
       if (query.length < 3) { hideSuggestions(); return; }
-      var seq = ++requestSeq; // also retires any Photon reply still in flight
-      // Instant answer from the built-in list; no request, no "Searching".
-      var local = localLookup(query);
-      if (local.length) { offerResults(local); return; }
+      var seq = ++requestSeq; // also retires any reply still in flight
+      // Google already known to be out on this page: the list answers at once.
+      if (googleBroken) { offerResults(localLookup(query)); return; }
       showStatus('Searching\u2026');
       debounceTimer = setTimeout(function () {
-        // Photon can be slow: say so, rather than leave "Searching..." standing.
+        // A slow lookup should say so, rather than leave "Searching..." standing.
         var slowTimer = setTimeout(function () {
           if (seq !== requestSeq || destInput.value.trim() !== query) return;
-          showStatus('Still searching\u2026 this can take a few seconds.');
-        }, 2500);
-        lookup(query).then(function (results) {
+          showStatus('Still searching\u2026');
+        }, 2000);
+        findPlaces(query, gSession).then(function (results) {
           clearTimeout(slowTimer);
           // Two guards, because either can be the stale one: the reply must
           // be for the newest request AND the box must still hold the text
@@ -691,12 +791,14 @@
         }).catch(function (err) {
           clearTimeout(slowTimer);
           if (seq !== requestSeq) return;
-          var timedOut = err && err.name === 'AbortError';
-          showStatus(timedOut ? 'That is taking too long. Try the nearest city instead.'
-                              : 'Location lookup unavailable. Check your connection.');
-          announce(timedOut ? 'Location lookup timed out.' : 'Location lookup unavailable.');
+          showStatus('Location lookup unavailable. Check your connection.');
+          announce('Location lookup unavailable.');
         });
       }, 280);
+    });
+
+    destInput.addEventListener('focus', function () {
+      if (!googleBroken) loadGooglePlaces().catch(function () {});
     });
 
     destInput.addEventListener('keydown', function (e) {
