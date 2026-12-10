@@ -1963,6 +1963,18 @@ body {
     color: white !important;
 }
 
+/* Account page search bar (2026-12-10, Paul): gtm-profile-search.js puts our hotel search bar
+   where Browse & Book is. Without this, Revelex's button showed behind the loading spinner until
+   the bar took over. So it starts hidden from first paint (this file loads in the head) and only
+   comes back on its own after 12s, in case our bar never starts: nobody is left without a search.
+   Once the bar is running, html.gtm-psb-on removes the button for good (rule in the bar's own CSS).
+   visibility, not display, so the layout does not jump; the delay is an animation so it needs no JS. */
+.rvlx-app-container .profile-new-search-nav a.profile-action-wrapper.profile-action-hotel {
+    visibility: hidden;
+    animation: gtm-psb-fallback 0s linear 12s forwards;
+}
+@keyframes gtm-psb-fallback { to { visibility: visible; } }
+
 /* 1. Search prompt text - increase size by 6pt */
 .rvlx-app-container .profile-new-search-menu {
     font-size: calc(1em + 6pt) !important;
