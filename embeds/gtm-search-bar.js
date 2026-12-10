@@ -17,6 +17,10 @@
      <div class="gtm-hsb"
           data-hsb-root
           data-hsb-target="self"                 self (default) | blank
+          data-hsb-endpoint="https://..."        optional; where Search goes. Default is
+                                                 the live booking site. Set by the bar on
+                                                 the booking site's own account page, so a
+                                                 search on UAT stays on UAT (2026-12-10).
           data-hsb-utm-source="gtm-website"
           data-hsb-utm-medium="referral"
           data-hsb-utm-campaign="hotel-desk"
@@ -485,6 +489,7 @@
 
     var UTM = readUTM(root);
     var newTab = root.getAttribute('data-hsb-target') === 'blank';
+    var endpoint = root.getAttribute('data-hsb-endpoint') || ENDPOINT;
 
     var destInput = q('[data-hsb="dest"]');
     var lockFlag = q('[data-hsb="lock"]');
@@ -753,7 +758,7 @@
       // the hash - that is the copy the booking site can actually read.
       var hash = utmPairs.length ? '#' + utmPairs.join('&') : '';
 
-      return ENDPOINT + '?' + p.join('&') + hash;
+      return endpoint + '?' + p.join('&') + hash;
     }
 
     function validate() {
