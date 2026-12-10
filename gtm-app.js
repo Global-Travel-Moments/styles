@@ -1164,3 +1164,26 @@ window.CLIENTJS.rateGuide = (function () {
 
   return { start: start };
 }());
+
+/* ----------------------------------------------------------------------------
+   Account-page search bar loader (2026-12-10, Paul + Duncan)
+   ----------------------------------------------------------------------------
+   On the page Revelex shows after sign-in, put our hotel search bar where the
+   Browse & Book button is. The bar lives in its own file (gtm-profile-search.js)
+   so it can be tested and changed without touching this one; this only loads it,
+   and only on that page. It renders our own control and hides theirs with CSS,
+   never by touching their button. If it fails to load, their button stays.
+   ----------------------------------------------------------------------------*/
+window.CLIENTJS.profileSearch = (function () {
+  var PAGE = /\/app\/0\/profile\/0\/home\.html$/;
+  var SRC = 'https://global-travel-moments.github.io/styles/gtm-profile-search.js';
+  try {
+    if (PAGE.test(window.location.pathname) && !window.CLIENTJS.profileSearchRan) {
+      var s = document.createElement('script');
+      s.src = SRC;
+      s.defer = true;
+      (document.head || document.documentElement).appendChild(s);
+    }
+  } catch (e) { /* never block the page */ }
+  return { src: SRC };
+}());

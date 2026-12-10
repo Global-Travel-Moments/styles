@@ -21,13 +21,18 @@
      properties Revelex's own form styles fight over (see the Revelex
      playbook: explicit overrides, never all:unset).
 
-   Loaded from footer-uat.html first. Add the same <script> line to
-   footer.html to put it live.
+   Loaded by window.CLIENTJS.profileSearch in gtm-app.js (live, 10-minute
+   GitHub Pages cache; Revelex caches footer.html for up to 24 h) and by
+   footer-uat.html on UAT. A guard makes sure it runs once.
    ===================================================================== */
 (function () {
   'use strict';
   var PAGE = /\/app\/0\/profile\/0\/home\.html$/;
   if (!PAGE.test(window.location.pathname)) return;
+  // Loaded by gtm-app.js (live) and footer-uat.html (UAT): run once only.
+  if (window.CLIENTJS && window.CLIENTJS.profileSearchRan) return;
+  window.CLIENTJS = window.CLIENTJS || {};
+  window.CLIENTJS.profileSearchRan = true;
   if (document.getElementById('gtm-profile-search')) return;
 
   var SEARCH_JS = 'https://global-travel-moments.github.io/styles/embeds/gtm-search-bar.js';
@@ -89,10 +94,11 @@
     '@media (prefers-reduced-motion:reduce){' + S + ' .hsb-spin{animation:none;opacity:.55}}',
     S + ' .hsb-error{color:var(--o)!important;font-weight:600!important;font-size:13px!important;margin:.4rem 0 0!important;padding:0 .4rem!important}',
     S + ' .hsb-error:empty{display:none!important}',
-    /* Revelex's own button goes only once our bar is running (class set by the script below).
-       gtm-booking.css styles that button at (0,4,1) with !important, so this rule has to be
-       deeper; the script also hides it inline as a belt-and-braces. */
-    '.rvlx-app-container ' + NAV + '.gtm-psb-on ' + BROWSE + ',' + NAV + '.gtm-psb-on ' + BROWSE + '{display:none!important}',
+    /* Revelex's own button goes only once our bar is running. Done in CSS off a class on <html>,
+       so we never touch their button (Revelex integration guide: render our own controls, never
+       manipulate theirs). gtm-booking.css styles that button at (0,4,1) with !important, so this
+       selector is deeper: (0,5,2). */
+    'html.gtm-psb-on .rvlx-app-container ' + NAV + ' ' + BROWSE + ',html.gtm-psb-on ' + NAV + ' ' + BROWSE + '{display:none!important}',
     '@media (max-width:767px){' +
       S + '{padding:0 16px!important}' +
       S + ' .hsb-row{flex-direction:column!important}' +
@@ -169,11 +175,7 @@
 
     loadSearchScript(function () {
       // Only hide Revelex's button once our bar is actually running.
-      if (root.getAttribute('data-hsb-ready')) {
-        nav.classList.add('gtm-psb-on');
-        var b = nav.querySelector(BROWSE);
-        if (b) b.style.setProperty('display', 'none', 'important');
-      }
+      if (root.getAttribute('data-hsb-ready')) document.documentElement.classList.add('gtm-psb-on');
       else root.parentNode && root.parentNode.removeChild(root);
     });
   }
