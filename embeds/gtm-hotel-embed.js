@@ -48,7 +48,7 @@
      lands on a named hotel. clear=all is NOT wanted here. */
   var ENDPOINT = 'https://book.globaltravelmoments.com/app/0/hotel/0/room_availability.html';
   var HATOKEN = 'GTCGTM01';
-  var GDS_SOURCE_TYPE = '3';   /* constant tail of the gds_id bracket */
+  var GDS_SOURCE_TYPE = '3';   /* constant tail of the gds_hotel_id bracket (gds_id stopped working, Dec 2026) */
 
   /* Defaults. Any of these can be overridden per instance with
      data-utm-source / data-utm-medium / data-utm-campaign /
@@ -222,7 +222,7 @@
 
       var p = [];
       p.push(enc('hatoken', HATOKEN));
-      p.push(enc('search[hotel_list][gds_id][' + hotelId + ']', GDS_SOURCE_TYPE));
+      p.push(enc('search[hotel_list][gds_hotel_id][' + hotelId + ']', GDS_SOURCE_TYPE));
       p.push(enc('search[check_in_date]', ci));
       p.push(enc('search[check_out_date]', co));
       p.push(enc('number-of-rooms', rooms));
